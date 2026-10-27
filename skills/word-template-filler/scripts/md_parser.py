@@ -138,7 +138,9 @@ def parse_markdown_paper(md_text: str) -> Paper:
                     rows.append(cells)
             if headers and rows:
                 return TableData(headers=headers, rows=rows, caption=caption), j
-        return None, start_i
+        # 解析失败时必须保证 next_i > start_i，
+        # 否则调用方 i = next_i 原地不动，整个解析会陷入死循环。
+        return None, max(j, start_i + 1)
 
     # ── Main parsing loop ───────────────────────────────────────────────────
     while i < len(lines):
@@ -189,7 +191,7 @@ def parse_markdown_paper(md_text: str) -> Paper:
             if table_data and current_section is not None:
                 flush_paragraph()
                 current_section.content.append(SectionContent(table=table_data))
-            i = next_i
+            i = next_i if next_i > i else i + 1
             continue
 
         # Heading: ## Section Title  or  ### Subsection

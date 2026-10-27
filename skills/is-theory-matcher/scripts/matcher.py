@@ -4,6 +4,7 @@ IS Theory Matcher - Semantic matching engine for IS theories
 """
 
 import json
+import os
 import re
 from typing import List, Dict, Optional
 from math import sqrt
@@ -319,30 +320,60 @@ def list_all_theories(db_path: str = None) -> List[dict]:
 # ============================================================
 
 if __name__ == '__main__':
-    # 测试
-    test_descriptions = [
-        "政策突然变化导致行业格局发生重大变革",
-        "企业引入新系统后员工不愿意使用",
-        "平台用户增长达到临界点后呈爆发式增长",
-        "远程工作环境下团队协作效率如何提升",
-        "企业数字化转型中如何保持竞争优势"
-    ]
-    
+    # CLI 入口
+    # 以前这里是写死的自测 demo —— 从 Web UI 调用时会忽略传入的 --query/--top_k/--output，
+    # 只会打印固定的几条测试文本。改为真正的命令行接口。
+    import argparse
+    import json
+
+    _parser = argparse.ArgumentParser(
+        description="IS 理论匹配引擎：根据现象描述匹配最合适的信息系统理论")
+    _parser.add_argument('--query', required=True, help='待匹配的现象描述')
+    _parser.add_argument('--top_k', type=int, default=3, help='返回的理论数量（默认 3）')
+    _parser.add_argument('--min_score', type=float, default=0, help='最低匹配得分阈值')
+    _parser.add_argument('--output', default=None, help='输出文件路径（.md 或 .json）')
+    _parser.add_argument('--format', default='md', choices=['md', 'json'], help='输出格式')
+    _args = _parser.parse_args()
+
+    _results = match_theory(
+        _args.query, top_k=_args.top_k, min_score=_args.min_score)
+
     print("=" * 60)
-    print("IS Theory Matcher 测试")
+    print("🎯 [IS 理论匹配结果]")
     print("=" * 60)
-    
-    for desc in test_descriptions:
-        print(f"\n现象描述: {desc}")
-        print("-" * 40)
-        
-        results = match_theory(desc, top_k=3)
-        
-        for i, r in enumerate(results, 1):
-            theory = r['theory']
-            print(f"\n{i}. {theory['name_zh']} ({theory['name_en']})")
-            print(f"   匹配得分: {r['match_score']:.1f}/100")
-            print(f"   匹配理由: {'; '.join(r['matching_reasons'][:2])}")
-            print(f"   推荐方法: {'、'.join(r['recommended_methods'][:2])}")
-    
-    print("\n" + "=" * 60)
+    print(f"现象描述: {_args.query}")
+    print(f"返回理论数: {len(_results)}")
+    print("-" * 60)
+
+    for _i, _r in enumerate(_results, 1):
+        _t = _r['theory']
+        print(f"\n{_i}. {_t['name_zh']} ({_t['name_en']})  [{_t.get('id', '')}]")
+        print(f"   匹配得分: {_r['match_score']:.1f}/100")
+        _reasons = _r.get('matching_reasons') or []
+        if _reasons:
+            print(f"   匹配理由: {'; '.join(_reasons[:3])}")
+        _vars = _r.get('suggested_variables') or {}
+        if _vars:
+            print(f"   建议变量: {json.dumps(_vars, ensure_ascii=False)}")
+
+    if _args.output:
+        if _args.format == 'json':
+            _payload = json.dumps(_results, ensure_ascii=False, indent=2, default=str)
+        else:
+            _lines = [f"# IS 理论匹配结果\n", f"**现象描述**：{_args.query}\n"]
+            for _i, _r in enumerate(_results, 1):
+                _t = _r['theory']
+                _lines.append(f"## {_i}. {_t['name_zh']} ({_t['name_en']})")
+                _lines.append(f"- **匹配得分**：{_r['match_score']:.1f}/100")
+                _reasons = _r.get('matching_reasons') or []
+                if _reasons:
+                    _lines.append(f"- **匹配理由**：{'; '.join(_reasons[:3])}")
+                _lines.append("")
+            _payload = "\n".join(_lines)
+
+        _out_dir = os.path.dirname(os.path.abspath(_args.output))
+        if _out_dir:
+            os.makedirs(_out_dir, exist_ok=True)
+        with open(_args.output, 'w', encoding='utf-8') as _f:
+            _f.write(_payload)
+        print(f"\n✅ [结果已保存] {_args.output}")

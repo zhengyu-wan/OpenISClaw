@@ -352,9 +352,32 @@ def main():
 
     args = parser.parse_args()
 
+    # 模板路径的解析：
+    #   技能脚本的 cwd 是 skills/<skill>/scripts/，而示例目录在技能根
+    #   skills/<skill>/examples/。用户（和注册表示例）会传 ./examples/x.docx，
+    #   直接 os.path.exists 会找不到 —— 这里做多级回退。
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    skill_root = os.path.dirname(script_dir)
+    project_root = os.path.dirname(skill_root)
+
+    def _resolve_path(p, extra_dirs=()):
+        if os.path.isabs(p) or os.path.exists(p):
+            return p
+        for base in (script_dir, skill_root, project_root, *extra_dirs):
+            cand = os.path.normpath(os.path.join(base, p))
+            if os.path.exists(cand):
+                return cand
+        # 退一步：只按文件名去 examples/ 里找
+        cand = os.path.join(skill_root, "examples", os.path.basename(p))
+        if os.path.exists(cand):
+            return cand
+        return p
+
+    args.template = _resolve_path(args.template)
     if not os.path.exists(args.template):
         print(f"[ERROR] Template not found: {args.template}")
         sys.exit(1)
+    args.paper = _resolve_path(args.paper)
     if not os.path.exists(args.paper):
         print(f"[ERROR] Paper not found: {args.paper}")
         sys.exit(1)

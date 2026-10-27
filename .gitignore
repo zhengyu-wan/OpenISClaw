@@ -15,3 +15,9 @@ dist/*.skill
 user_workspace/
 user_data/
 user_output/IEEE_Transactions_Template/
+
+# Python 虚拟环境（PEP 668 下用 .venv；venv/ 已在上方，但 .venv/ 需显式）
+.venv/
+
+# 本地运行日志
+logs/

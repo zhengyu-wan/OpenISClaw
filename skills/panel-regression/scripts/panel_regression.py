@@ -193,6 +193,22 @@ def run_panel_regression(args):
     return summary
 
 
+
+def _flat_names(values):
+    """把 '--x "a b c"'（单个含空格的字符串）展平成 ['a', 'b', 'c']。
+
+    argparse 的 nargs="+" 收到单个带空格的字符串时不会拆分，
+    会把 "a b c" 当成一个列名 —— 后续 df[['a b c']] 直接 KeyError。
+    Web UI 面板与 LLM 常把变量列表写成带引号的单个字符串，故做兼容。
+    """
+    out = []
+    for v in (values or []):
+        if isinstance(v, str) and (' ' in v or '\t' in v):
+            out.extend([x for x in v.split() if x])
+        else:
+            out.append(v)
+    return out
+
 def main():
     parser = argparse.ArgumentParser(description="Two-Way Fixed Effects Panel Regression")
     parser.add_argument("--data", required=True, help="Path to data file")
@@ -206,6 +222,7 @@ def main():
     parser.add_argument("--output_pickle", required=True, help="Output pickle path")
 
     args = parser.parse_args()
+    args.x = _flat_names(args.x)
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")

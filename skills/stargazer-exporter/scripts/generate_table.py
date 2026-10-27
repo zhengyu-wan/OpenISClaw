@@ -89,17 +89,40 @@ def get_model_summary(result):
     }
 
     try:
+        # 新版技能（PSM / RDD / 生存分析）保存的是纯 dict 结果结构：
+        #   {"params": {...}, "std_errors": {...}, "pvalues": {...},
+        #    "n_obs": int, "r_squared": float|None, "f_statistic": float|None}
+        # （不能存自定义类实例，否则 pickle 反序列化会失败）
+        if isinstance(result, dict) and "params" in result:
+            summary["coefficients"] = dict(result.get("params") or {})
+            summary["std_errors"] = dict(result.get("std_errors") or {})
+            summary["pvalues"] = dict(result.get("pvalues") or {})
+            summary["n_obs"] = result.get("n_obs")
+            summary["r_squared"] = result.get("r_squared")
+            summary["f_statistic"] = result.get("f_statistic")
+            return summary
+
         # linearmodels results
-        if hasattr(result, "summary"):
-            # PanelOLS / IV2SLS results
-            params = result.summary.params
-            se = result.summary.std_errors
-            pvalues = result.summary.pvalues
+        # 注意：linearmodels 的 .summary 是【属性】而非方法，返回一个 Summary 对象；
+        # Summary 里并没有 .params/.std_errors/.pvalues（写 result.summary.params 会抛
+        # "'Summary' object has no attribute 'params'"）。真正的系数直接在结果对象上。
+        if hasattr(result, "params") and hasattr(result, "std_errors"):
+            params = result.params
+            se = result.std_errors
+            pvalues = getattr(result, "pvalues", None)
 
             for i, (var, coef) in enumerate(params.items()):
                 summary["coefficients"][var] = coef
-                summary["std_errors"][var] = se[i] if i < len(se) else None
-                summary["pvalues"][var] = pvalues[i] if i < len(pvalues) else None
+                try:
+                    summary["std_errors"][var] = se.iloc[i] if hasattr(se, "iloc") else se[i]
+                except (IndexError, KeyError, TypeError):
+                    summary["std_errors"][var] = None
+                try:
+                    summary["pvalues"][var] = (
+                        pvalues.iloc[i] if hasattr(pvalues, "iloc")
+                        else pvalues[i] if pvalues is not None else None)
+                except (IndexError, KeyError, TypeError):
+                    summary["pvalues"][var] = None
 
             summary["n_obs"] = getattr(result, "nobs", None)
             summary["r_squared"] = getattr(result, "rsquared_within", None) or getattr(result, "rsquared", None)
@@ -109,11 +132,30 @@ def get_model_summary(result):
 
         elif hasattr(result, "params"):
             # Standard statsmodels-style results
+            # 注意：statsmodels 用 .bse（不是 .std_errors）
             params = result.params
+            se_obj = getattr(result, "std_errors", None) or getattr(result, "bse", None)
+            pv_obj = getattr(result, "pvalues", None)
             for var, coef in params.items():
                 summary["coefficients"][var] = coef
-                summary["std_errors"][var] = result.std_errors.get(var, None) if hasattr(result, "std_errors") else None
-                summary["pvalues"][var] = result.pvalues.get(var, None) if hasattr(result, "pvalues") else None
+                if se_obj is None:
+                    summary["std_errors"][var] = None
+                elif hasattr(se_obj, "get"):
+                    summary["std_errors"][var] = se_obj.get(var, None)
+                else:
+                    try:
+                        summary["std_errors"][var] = se_obj[var]
+                    except (KeyError, TypeError):
+                        summary["std_errors"][var] = None
+                if pv_obj is None:
+                    summary["pvalues"][var] = None
+                elif hasattr(pv_obj, "get"):
+                    summary["pvalues"][var] = pv_obj.get(var, None)
+                else:
+                    try:
+                        summary["pvalues"][var] = pv_obj[var]
+                    except (KeyError, TypeError):
+                        summary["pvalues"][var] = None
 
             summary["n_obs"] = getattr(result, "nobs", None)
             summary["r_squared"] = getattr(result, "rsquared", None)
@@ -127,11 +169,13 @@ def get_model_summary(result):
 
 def format_coef(coef, se, pvalue):
     """Format coefficient with significance stars."""
-    if coef is None or se is None:
+    if coef is None:
         return "N/A", ""
 
     coef_val = float(coef)
-    se_val = float(se)
+    # 标准误缺失时仍然显示系数（只是没有括号里的 SE），
+    # 不要因为 se 缺失就把已经算出来的系数也丢掉。
+    se_val = float(se) if se is not None else None
 
     # Determine significance
     if pvalue is not None:
@@ -149,7 +193,7 @@ def format_coef(coef, se, pvalue):
 
     # Format with standard errors in parentheses below
     coef_str = f"{coef_val:.4f}"
-    se_str = f"({se_val:.4f})"
+    se_str = f"({se_val:.4f})" if se_val is not None else ""
 
     return coef_str + stars, se_str
 
@@ -159,9 +203,15 @@ def generate_latex_table(results, model_names, rename_map, title):
     if not results:
         return None
 
-    # Get all variable names from first model
-    first_vars = list(results[0].get("coefficients", {}).keys())
     n_models = len(results)
+
+    # 变量名取【所有模型的并集】，按首次出现顺序排列。
+    # 原实现只用第一个模型的变量，其他模型独有的变量会整行消失。
+    first_vars = []
+    for res in results:
+        for v in res.get("coefficients", {}).keys():
+            if v not in first_vars:
+                first_vars.append(v)
 
     # Build header
     header = "\\hline\n"
@@ -169,11 +219,12 @@ def generate_latex_table(results, model_names, rename_map, title):
     header += "\\hline\n"
 
     # Build rows
+    # tabular 有 n_models+1 列，每行必须有 n_models+1 个单元格（n_models 个 &），
+    # 否则 LaTeX 会报 "Extra alignment tab has been changed to \cr"。
     rows = []
     for var in first_vars:
         rename = rename_map.get(var, var)
-        row = [rename]
-
+        coef_cells, se_cells = [], []
         for res in results:
             coef_dict = res.get("coefficients", {})
             se_dict = res.get("std_errors", {})
@@ -184,10 +235,13 @@ def generate_latex_table(results, model_names, rename_map, title):
                 se_dict.get(var),
                 pval_dict.get(var)
             )
-            row.append(coef_str + " \\\\ \n                " + se_str)
+            coef_cells.append(coef_str)
+            se_cells.append(se_str)
 
-        rows.append(" & ".join(row) + " \\\\")
-        rows.append("                ")
+        # 系数行：变量名 + 各模型系数
+        rows.append(" & ".join([rename, *coef_cells]) + " \\\\")
+        # 标准误行：首列留空，系数下方缩进显示
+        rows.append(" & ".join(["", *se_cells]) + " \\\\")
 
     # Footer
     footer = "\\hline\n"
@@ -253,7 +307,9 @@ def generate_html_table(results, model_names, rename_map, title):
 
     # Footer
     html += "    <tr><td colspan=\"" + str(n_models * 2 + 1) + "\">"
-    html += f"<small>样本量: {results[0].get('n_obs', 'N/A')} | R²: {results[0].get('r_squared', 'N/A'):.4f if results[0].get('r_squared') else 'N/A'}</small>"
+    _r2 = results[0].get('r_squared')
+    _r2_str = f"{_r2:.4f}" if isinstance(_r2, (int, float)) else 'N/A'
+    html += f"<small>样本量: {results[0].get('n_obs', 'N/A')} | R²: {_r2_str}</small>"
     html += "</td></tr>\n"
 
     html += "  </tbody>\n</table>"
@@ -269,7 +325,8 @@ def generate_ascii_table(results, model_names, rename_map, title):
     col_width = 20
 
     # Header
-    header = f"{'变量':<20}" + "".join([f"{(i+1) + model_names[i]:^40}" for i in range(n_models)])
+    header = f"{'变量':<20}" + "".join(
+        [f"{str(i + 1) + ' ' + model_names[i]:^40}" for i in range(n_models)])
     sep = "-" * (20 + 40 * n_models)
 
     rows = []
@@ -291,7 +348,10 @@ def generate_ascii_table(results, model_names, rename_map, title):
 
     # Footer
     footer_row = f"{'样本量':<20}"
-    footer_row += "".join([f"{results[i].get('n_obs', 'N/A'):^40}" for i in range(n_models)])
+    # n_obs 可能是 None（部分结果不提供），直接套数值格式符会 TypeError
+    footer_row += "".join([
+        f"{str(results[i].get('n_obs') if results[i].get('n_obs') is not None else 'N/A'):^40}"
+        for i in range(n_models)])
 
     ascii_table = f"""
 {title}
@@ -334,6 +394,19 @@ def main():
         model_names = [f"Model {i+1}" for i in range(len(results))]
     else:
         model_names = args.models[:len(results)]
+
+    # 统一归一化：不同技能保存的结果形态不同 ——
+    #   · linearmodels 原始对象（PanelEffectsResults / IVResults）不是 dict
+    #   · 新版技能保存的是纯 dict {"params":..., "std_errors":..., "pvalues":...}
+    # 表格生成器统一按 summary dict（coefficients/std_errors/pvalues）读写，
+    # 所以在这里全部过一道 get_model_summary，避免下游 .get() 报 AttributeError。
+    normalized = []
+    for r in results:
+        try:
+            normalized.append(get_model_summary(r))
+        except Exception as e:
+            print(f"⚠️ [警告] 无法解析某个结果对象，已跳过: {e}")
+    results = normalized
 
     # Create output directory
     os.makedirs(args.output_dir, exist_ok=True)

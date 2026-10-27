@@ -12,6 +12,7 @@ FastAPI server that serves the web interface and proxies API calls.
 """
 
 import os
+import sys
 import re
 import json
 import asyncio
@@ -332,7 +333,10 @@ def execute_script(skill: str, args: list[str]) -> dict:
         return arg
 
     resolved_args = [resolve(a) for a in args]
-    cmd = ["python3", script_path] + resolved_args
+    # 用 sys.executable（服务自身的解释器）而不是裸 "python3"：
+    # 裸 python3 依赖 PATH，可能解析到另一个没有技能依赖的解释器
+    # （例如装了 matplotlib 的 .venv 与系统 python 不是同一个）。
+    cmd = [sys.executable, script_path] + resolved_args
 
     try:
         result = subprocess.run(
@@ -358,7 +362,15 @@ def execute_script(skill: str, args: list[str]) -> dict:
 # ─── OpenClaw Gateway 集成 ─────────────────────────────────────────────
 
 def check_openclaw() -> dict:
-    """检测 OpenClaw CLI 是否可用及运行状态。"""
+    """
+    检测 OpenClaw CLI 是否可用及运行状态。
+
+    注意 `openclaw gateway status --json` 的输出结构会变：
+    旧版是 {"running": bool, "port": int}，
+    新版是 {"port": {"port": int, "status": "busy"|..., "listeners": [...]}}。
+    两种都要兼容 —— 否则会把整个 dict 当端口打印到横幅里，
+    且 running 恒为 False（明明网关在跑）。
+    """
     try:
         result = subprocess.run(
             ["openclaw", "gateway", "status", "--json"],
@@ -368,17 +380,32 @@ def check_openclaw() -> dict:
             try:
                 import json as _json
                 status = _json.loads(result.stdout)
-                return {
-                    "available": True,
-                    "running": status.get("running", False),
-                    "port": status.get("port"),
-                    "url": f"http://127.0.0.1:{status.get('port', 18789)}",
-                }
             except Exception:
-                return {"available": True, "running": True, "port": 18789}
+                return {"available": True, "running": True,
+                        "port": 18789, "url": "http://127.0.0.1:18789"}
+
+            raw_port = status.get("port")
+            port_num = 18789
+            running = bool(status.get("running", False))
+
+            if isinstance(raw_port, dict):
+                # 新版嵌套结构
+                port_num = raw_port.get("port") or 18789
+                listeners = raw_port.get("listeners") or []
+                running = bool(listeners) or raw_port.get("status") in ("busy", "listening")
+            elif isinstance(raw_port, int):
+                port_num = raw_port
+                running = True
+
+            return {
+                "available": True,
+                "running": running,
+                "port": port_num,
+                "url": f"http://127.0.0.1:{port_num}",
+            }
     except Exception:
         pass
-    return {"available": False, "running": False, "port": None}
+    return {"available": False, "running": False, "port": None, "url": None}
 
 OPENCLAW_STATUS = check_openclaw()
 

@@ -10,6 +10,22 @@ warnings.filterwarnings('ignore')
 import pandas as pd
 import pickle
 
+
+def _parse_date(value, default_month_day=None):
+    """宽松解析日期：支持 YYYY / YYYY-MM / YYYY-MM-DD / YYYY/MM/DD。
+
+    文档与示例里 --start/--end 写的是年份（如 2010），但原实现只接受
+    '%Y-%m-%d'，直接抛 ValueError。这里统一兼容。
+    """
+    import datetime
+    s = str(value).split('T')[0].strip()
+    for fmt in ('%Y-%m-%d', '%Y/%m/%d', '%Y-%m', '%Y'):
+        try:
+            return datetime.datetime.strptime(s, fmt)
+        except ValueError:
+            continue
+    raise ValueError(f"无法解析日期: {value!r}（支持 YYYY / YYYY-MM / YYYY-MM-DD）")
+
 # ── World Bank ────────────────────────────────────────────────────────────────
 def fetch_worldbank(indicators, country, start, end, freq='annual'):
     try:
@@ -18,17 +34,29 @@ def fetch_worldbank(indicators, country, start, end, freq='annual'):
     except ImportError:
         raise RuntimeError('wbdata 未安装，请运行: pip install wbdata')
 
-    start_dt = datetime.datetime.strptime(start.split('T')[0], '%Y-%m-%d')
-    end_dt   = datetime.datetime.strptime(end.split('T')[0], '%Y-%m-%d')
+    start_dt = _parse_date(start)
+    end_dt   = _parse_date(end)
 
     indicator_list = indicators.split()
+    # wbdata 只认 Y / Q / M，文档里写的 annual/quarterly/monthly 需要映射
+    freq_map = {'annual': 'Y', 'yearly': 'Y', 'y': 'Y',
+                'quarterly': 'Q', 'q': 'Q',
+                'monthly': 'M', 'm': 'M'}
+    freq_code = freq_map.get(str(freq).lower(), str(freq).upper())
+    if freq_code not in ('Y', 'Q', 'M'):
+        raise ValueError(f"不支持的频率: {freq!r}（可用 annual/quarterly/monthly）")
     data = wbdata.get_dataframe(
-        indicator={ind: ind for ind in indicator_list},
+        indicators={ind: ind for ind in indicator_list},
         country=country,
         date=(start_dt, end_dt),
-        freq=freq
+        freq=freq_code
     )
     data = data.reset_index()
+    # wbdata 返回的是以 date（多国时还有 country）为索引的表；
+    # 只请求单一国家时 country 层会被直接丢掉，这里补回去，
+    # 否则后面的 data[['year','country',...]] 会报 KeyError。
+    if 'country' not in data.columns:
+        data['country'] = country
     data['date'] = pd.to_datetime(data['date'])
     data['year'] = data['date'].dt.year
     for ind in indicator_list:
@@ -39,9 +67,10 @@ def fetch_worldbank(indicators, country, start, end, freq='annual'):
 # ── FRED ──────────────────────────────────────────────────────────────────────
 def fetch_fred(indicators, start, end):
     try:
-        from fred import Fred
+        # pip 包名是 fredapi，导入名也是 fredapi（没有名为 fred 的模块）
+        from fredapi import Fred
     except ImportError:
-        raise RuntimeError('fred 未安装，请运行: pip install fred')
+        raise RuntimeError('fredapi 未安装，请运行: pip install fredapi')
 
     api_key = __import__('os').getenv('FRED_API_KEY', '')
     if not api_key:

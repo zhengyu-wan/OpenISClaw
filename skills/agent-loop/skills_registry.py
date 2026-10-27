@@ -52,7 +52,7 @@ SKILLS = {
         "example": (
             f'python {skill_path("panel-regression/scripts/panel_regression.py")} '
             '--data ./user_data/panel.csv --y roa '
-            '--x "it_investment_g co_size_ln lev age" '
+            '--x it_investment_g co_size_ln lev age '
             '--entity firm_id --time year --cluster entity '
             '--output_pickle ./user_output/panel_results.pkl'
         ),
@@ -74,9 +74,9 @@ SKILLS = {
         "example": (
             f'python {skill_path("iv-estimator/scripts/iv_regression.py")} '
             '--data ./user_data/panel.csv --y roa '
-            '--exog "co_size_ln lev age" '
+            '--exog co_size_ln lev age '
             '--endog it_investment_g '
-            '--iv "ln_gov_proc digital_infrastructure" '
+            '--iv ln_gov_proc digital_infrastructure '
             '--output_pickle ./user_output/iv_results.pkl'
         ),
     },
@@ -114,21 +114,24 @@ SKILLS = {
         "description": "将回归结果（pickle）导出为 LaTeX/HTML/Word 格式发表级三线表",
         "required_args": {
             "--pickles": "一个或多个 pickle 文件路径（空格分隔）",
-            "--models": "模型名称（空格分隔，与 pickle 顺序对应）",
-            "--title": "表格标题",
             "--output_dir": "输出目录",
         },
         "optional_args": {
+            "--models": "",
             "--rename": "变量重命名，格式：原名:新名,原名:新名",
+            "--title": "",
             "--formats": "输出格式，逗号分隔，如 latex,html,docx",
         },
         "example": (
-            f'python {skill_path("stargazer-exporter/scripts/generate_table.py")} '
-            '--pickles ./user_output/panel_results.pkl ./user_output/iv_results.pkl '
-            '--models "双向固定效应" "工具变量回归" '
-            '--rename "it_investment_g:IT投资,co_size_ln:企业规模,roa:企业绩效" '
-            '--title "表1：数字化转型对企业绩效的影响" '
-            '--output_dir ./user_output --formats latex,html,docx'
+            f'python /Users/wanzhengyu/myclawapps/OpenISClaw/skills/stargazer-exporter/scripts/generate_table.py '
+            '--pickles ./user_output/panel_results.pkl' + ' '
+            './user_output/iv_results.pkl' + ' '
+            '--models 双向固定效应' + ' '
+            '工具变量回归' + ' '
+            '--rename it_investment_g:IT投资,co_size_ln:企业规模,roa:企业绩效' + ' '
+            '--title 表1：数字化转型对企业绩效的影响' + ' '
+            '--output_dir ./user_output' + ' '
+            '--formats latex,html,docx' + ' '
         ),
     },
     "data-cleaning": {
@@ -137,19 +140,24 @@ SKILLS = {
         "description": "系统性清洗面板数据：缺失值处理、异常值检测、重复值剔除、变量类型转换",
         "required_args": {
             "--data": "数据文件路径",
+            "--entity": "",
+            "--time": "",
+            "--output_csv": "",
         },
         "optional_args": {
-            "--output": "清洗后数据保存路径",
             "--missing_strategy": "缺失值策略：drop/fill_forward/fill_mean/interpolate",
-            "--outlier_method": "异常值方法：iqr/winsorize/zscore",
-            "--winsor_pct": "Winsorize 截断比例，默认 0.01",
+            "--winsorize": "",
+            "--report_path": "",
         },
         "example": (
-            f'python {skill_path("data-cleaning/scripts/data_cleaning.py")} '
-            '--data ./user_data/panel.csv '
-            '--output ./user_output/panel_cleaned.csv '
-            '--missing_strategy interpolate '
-            '--outlier_method winsorize --winsor_pct 0.01'
+            f'python /Users/wanzhengyu/myclawapps/OpenISClaw/skills/data-cleaning/scripts/data_cleaning.py '
+            '--data ./user_data/panel.csv' + ' '
+            '--entity firm_id' + ' '
+            '--time year' + ' '
+            '--missing_strategy interpolate' + ' '
+            '--winsorize yes,0.01,0.99' + ' '
+            '--output_csv ./user_output/panel_cleaned.csv' + ' '
+            '--report_path ./user_output/cleaning_report.txt' + ' '
         ),
     },
     "variable-construction": {
@@ -158,22 +166,19 @@ SKILLS = {
         "description": "构建新变量：滞后项、增长率、行业均值、去中心化、交互项",
         "required_args": {
             "--data": "数据文件路径",
+            "--entity": "",
+            "--time": "",
+            "--operations": "",
+            "--output_csv": "",
         },
-        "optional_args": {
-            "--output": "输出文件路径",
-            "--lags": "滞后阶数，如 1,2,3",
-            "--growth": "计算增长率的变量（逗号分隔）",
-            "--demean": "需要去中心化的变量",
-            "--interaction": "交互项，格式 var1*var2",
-        },
+        "optional_args": {},
         "example": (
-            f'python {skill_path("variable-construction/scripts/build_variables.py")} '
-            '--data ./user_data/panel.csv '
-            '--output ./user_output/panel_with_vars.csv '
-            '--lags 1,2,3 '
-            '--growth "roa,it_investment_g" '
-            '--demean roa '
-            '--interaction "it_investment_g*co_size_ln"'
+            f'python /Users/wanzhengyu/myclawapps/OpenISClaw/skills/variable-construction/scripts/build_variables.py '
+            '--data ./user_data/panel.csv' + ' '
+            '--entity firm_id' + ' '
+            '--time year' + ' '
+            '--operations roa:lag1:roa_l1|roa:diff:roa_d1|roa:demean:roa_dm' + ' '
+            '--output_csv ./user_output/panel_with_vars.csv' + ' '
         ),
     },
     "regression-plotter": {
@@ -182,19 +187,21 @@ SKILLS = {
         "description": "生成学术级回归系数森林图，支持分组比较、置信区间标注",
         "required_args": {
             "--pickle": "回归结果 pickle 路径",
+            "--output": "",
         },
         "optional_args": {
-            "--output": "图片保存路径",
-            "--title": "图表标题",
             "--rename": "变量重命名",
-            "--vars": "仅显示指定变量",
+            "--title": "图表标题",
+            "--width": "",
+            "--height": "",
+            "--format": "",
         },
         "example": (
-            f'python {skill_path("regression-plotter/scripts/plot_regression.py")} '
-            '--pickle ./user_output/panel_results.pkl '
-            '--output ./user_output/coef_plot.png '
-            '--title "回归系数及其95%置信区间" '
-            '--rename "it_investment_g:IT投资,co_size_ln:企业规模"'
+            f'python /Users/wanzhengyu/myclawapps/OpenISClaw/skills/regression-plotter/scripts/plot_regression.py '
+            '--pickle ./user_output/panel_results.pkl' + ' '
+            '--output ./user_output/coef_plot.png' + ' '
+            '--title 回归系数及其95%置信区间' + ' '
+            '--rename it_investment_g:IT投资,co_size_ln:企业规模' + ' '
         ),
     },
     "regression-diagnostics-report": {
@@ -202,15 +209,24 @@ SKILLS = {
         "script": skill_path("regression-diagnostics-report/scripts/generate_diagnostics_report.py"),
         "description": "生成完整回归诊断 Markdown 报告：共线性VIF、残差检验、异方差检验",
         "required_args": {
-            "--pickle": "回归结果 pickle 路径",
+            "--pickles": "",
+            "--models": "",
+            "--output_markdown": "",
         },
         "optional_args": {
-            "--output": "报告保存路径（.md）",
+            "--plots": "",
+            "--rename": "",
+            "--title": "",
+            "--output_latex": "",
         },
         "example": (
-            f'python {skill_path("regression-diagnostics-report/scripts/generate_diagnostics_report.py")} '
-            '--pickle ./user_output/panel_results.pkl '
-            '--output ./user_output/diagnostics_report.md'
+            f'python /Users/wanzhengyu/myclawapps/OpenISClaw/skills/regression-diagnostics-report/scripts/generate_diagnostics_report.py '
+            '--pickles ./user_output/panel_results.pkl' + ' '
+            './user_output/iv_results.pkl' + ' '
+            '--models 双向固定效应' + ' '
+            '工具变量回归' + ' '
+            '--title 回归诊断报告' + ' '
+            '--output_markdown ./user_output/diagnostics_report.md' + ' '
         ),
     },
     "difference-in-discontinuities": {
@@ -220,21 +236,28 @@ SKILLS = {
         "required_args": {
             "--data": "数据文件路径",
             "--y": "结果变量",
-            "--running": "驱动变量（分组变量）",
-            "--threshold": "断点阈值",
+            "--x": "",
+            "--cutoff": "",
+            "--output_pickle": "",
         },
         "optional_args": {
             "--fuzzy": "模糊 RDD，指定内生处理变量",
+            "--kernel": "",
             "--bandwidth": "带宽选择方式：cv / imse",
-            "--output": "结果保存路径",
+            "--order": "",
+            "--output_plot": "",
         },
         "example": (
-            f'python {skill_path("difference-in-discontinuities/scripts/rdd_analysis.py")} '
-            '--data ./user_data/rdd_data.csv '
-            '--y roa --running score --threshold 0.5 '
-            '--fuzzy treatment '
-            '--bandwidth cv '
-            '--output ./user_output/rdd_results.pkl'
+            f'python /Users/wanzhengyu/myclawapps/OpenISClaw/skills/difference-in-discontinuities/scripts/rdd_analysis.py '
+            '--data ./user_data/rdd_data.csv' + ' '
+            '--y roa' + ' '
+            '--x gov_proc_ratio' + ' '
+            '--cutoff 0.5' + ' '
+            '--fuzzy digital_adoption' + ' '
+            '--kernel triangular' + ' '
+            '--order 1' + ' '
+            '--output_pickle ./user_output/rdd_results.pkl' + ' '
+            '--output_plot ./user_output/rdd_plot.png' + ' '
         ),
     },
     "propensity-score-matching": {
@@ -243,21 +266,26 @@ SKILLS = {
         "description": "计算倾向得分、进行一对一/一对多匹配、计算平均处理效应（ATT）",
         "required_args": {
             "--data": "数据文件路径",
+            "--y": "",
             "--treatment": "处理变量列名（0/1）",
-            "--features": "用于估计倾向得分的特征变量（空格分隔）",
+            "--covariates": "",
+            "--output_pickle": "",
         },
         "optional_args": {
-            "--y": "结果变量（用于计算 ATT）",
             "--method": "匹配方法：nearest / radius / kernel",
-            "--output": "结果保存路径",
+            "--k": "",
+            "--caliper": "",
         },
         "example": (
-            f'python {skill_path("propensity-score-matching/scripts/psm_analysis.py")} '
-            '--data ./user_data/psm_data.csv '
-            '--treatment digital_transformation '
-            '--features "co_size_ln lev age it_investment_g" '
-            '--y roa --method nearest '
-            '--output ./user_output/psm_results.pkl'
+            f'python /Users/wanzhengyu/myclawapps/OpenISClaw/skills/propensity-score-matching/scripts/psm_analysis.py '
+            '--data ./user_data/psm_data.csv' + ' '
+            '--y roa' + ' '
+            '--treatment digital_adoption' + ' '
+            '--covariates co_size_ln lev age it_investment_g' + ' '
+            '--method nearest' + ' '
+            '--k 3' + ' '
+            '--caliper 0.05' + ' '
+            '--output_pickle ./user_output/psm_results.pkl' + ' '
         ),
     },
     "survival-analysis": {
@@ -268,17 +296,22 @@ SKILLS = {
             "--data": "数据文件路径",
             "--duration": "生存时间列名",
             "--event": "事件指示变量（0=截尾，1=事件发生）",
+            "--covariates": "",
+            "--output_pickle": "",
         },
         "optional_args": {
-            "--covariates": "协变量（空格分隔）",
-            "--output": "结果保存路径",
+            "--strata": "",
+            "--output_plot": "",
         },
         "example": (
-            f'python {skill_path("survival-analysis/scripts/survival_analysis.py")} '
-            '--data ./user_data/survival_data.csv '
-            '--duration tenure --event failure '
-            '--covariates "roa it_investment_g co_size_ln" '
-            '--output ./user_output/survival_results.pkl'
+            f'python /Users/wanzhengyu/myclawapps/OpenISClaw/skills/survival-analysis/scripts/survival_analysis.py '
+            '--data ./user_data/survival_data.csv' + ' '
+            '--duration survival_years' + ' '
+            '--event failure' + ' '
+            '--covariates co_size_ln lev it_investment_g age' + ' '
+            '--strata industry' + ' '
+            '--output_pickle ./user_output/survival_results.pkl' + ' '
+            '--output_plot ./user_output/km_curve.png' + ' '
         ),
     },
     "economic-database": {
@@ -286,21 +319,27 @@ SKILLS = {
         "script": skill_path("economic-database/scripts/fetch_macro_data.py"),
         "description": "从世界银行、FRED 获取宏观数据：GDP、CPI、利率等",
         "required_args": {
-            "--source": "数据源：worldbank / fred",
-            "--series": "指标代码或序列名",
+            "--db": "",
+            "--indicators": "",
+            "--start": "",
+            "--end": "",
+            "--output_csv": "",
         },
         "optional_args": {
             "--country": "国家代码，如 CHN / USA",
-            "--start_year": "起始年份",
-            "--end_year": "结束年份",
-            "--output": "输出 CSV 路径",
+            "--freq": "",
+            "--merge_with": "",
+            "--merge_key": "",
+            "--output_pickle": "",
         },
         "example": (
-            f'python {skill_path("economic-database/scripts/fetch_macro_data.py")} '
-            '--source worldbank '
-            '--series "NY.GDP.MKTP.CD,FP.CPI.TOTL.ZG" '
-            '--country CHN --start_year 2010 --end_year 2023 '
-            '--output ./user_output/macro_data.csv'
+            f'python /Users/wanzhengyu/myclawapps/OpenISClaw/skills/economic-database/scripts/fetch_macro_data.py '
+            '--db worldbank' + ' '
+            '--indicators NY.GDP.MKTP.CD,FP.CPI.TOTL.ZG' + ' '
+            '--country CHN' + ' '
+            '--start 2010' + ' '
+            '--end 2023' + ' '
+            '--output_csv ./user_output/macro_data.csv' + ' '
         ),
     },
     "paper-writer": {
@@ -310,25 +349,28 @@ SKILLS = {
         "required_args": {
             "--research_question": "研究问题描述",
             "--data_description": "数据描述",
-            "--variables": "变量列表（逗号分隔）",
             "--theory": "理论框架名称",
+            "--method": "",
         },
         "optional_args": {
+            "--variables": "",
             "--hypotheses": "研究假设（分号分隔）",
-            "--method": "计量方法",
             "--pickle_results": "实证结果 pickle 路径",
+            "--diagnostics": "",
             "--literature": "文献综述 markdown 路径",
+            "--language": "",
             "--output": "论文输出路径（.md）",
         },
         "example": (
-            f'python {skill_path("paper-writer/scripts/paper_writer.py")} '
-            '--research_question "数字化转型对企业绩效的影响" '
-            '--data_description "A股上市公司2010-2023年面板数据" '
-            '--variables "roa,digital_transformation,firm_size,leverage,age" '
-            '--theory dynamic_capabilities '
-            '--hypotheses "H1:数字化转型对企业绩效有显著正向影响" '
-            '--pickle_results ./user_output/panel_results.pkl '
-            '--output ./user_output/paper.md'
+            f'python /Users/wanzhengyu/myclawapps/OpenISClaw/skills/paper-writer/scripts/paper_writer.py '
+            '--research_question 数字化转型对企业绩效的影响' + ' '
+            '--data_description A股上市公司2010-2023年面板数据' + ' '
+            '--variables roa,digital_transformation,firm_size,leverage,age' + ' '
+            '--theory dynamic_capabilities' + ' '
+            '--method TWFE' + ' '
+            '--hypotheses H1:数字化转型对企业绩效有显著正向影响' + ' '
+            '--pickle_results ./user_output/panel_results.pkl' + ' '
+            '--output ./user_output/paper.md' + ' '
         ),
     },
     "markdown-to-paper": {
@@ -338,14 +380,17 @@ SKILLS = {
         "required_args": {
             "--input": "输入 Markdown 文件路径",
             "--output": "输出文件路径（.docx 或 .tex）",
+            "--output_format": "",
         },
         "optional_args": {
+            "--reference": "",
             "--template": "Word 模板路径或 LaTeX 模板路径",
         },
         "example": (
-            f'python {skill_path("markdown-to-paper/scripts/converter.py")} '
-            '--input ./user_output/paper.md '
-            '--output ./user_output/paper.docx'
+            f'python /Users/wanzhengyu/myclawapps/OpenISClaw/skills/markdown-to-paper/scripts/converter.py '
+            '--input ./user_output/paper.md' + ' '
+            '--output ./user_output/paper.docx' + ' '
+            '--output_format docx' + ' '
         ),
     },
     "word-template-filler": {
@@ -354,16 +399,17 @@ SKILLS = {
         "description": "将 Markdown 内容按占位符填充到 Word 模板，保持格式样式",
         "required_args": {
             "--template": "Word 模板文件路径",
-            "--content": "Markdown 内容文件路径",
+            "--paper": "",
+            "--output": "",
         },
         "optional_args": {
-            "--output": "输出文件路径",
+            "--pdf": "",
         },
         "example": (
-            f'python {skill_path("word-template-filler/scripts/filler.py")} '
-            '--template ./examples/paper_template.docx '
-            '--content ./user_output/paper.md '
-            '--output ./user_output/paper_filled.docx'
+            f'python /Users/wanzhengyu/myclawapps/OpenISClaw/skills/word-template-filler/scripts/filler.py '
+            '--template ./examples/paper_template.docx' + ' '
+            '--paper ./user_output/paper.md' + ' '
+            '--output ./user_output/paper_filled.docx' + ' '
         ),
     },
     "is-theory-matcher": {
@@ -375,13 +421,15 @@ SKILLS = {
         },
         "optional_args": {
             "--top_k": "返回候选理论数量，默认 3",
+            "--min_score": "",
             "--output": "输出路径",
+            "--format": "",
         },
         "example": (
-            f'python {skill_path("is-theory-matcher/scripts/matcher.py")} '
-            '--query "企业数字化转型对组织结构的影响" '
-            '--top_k 3 '
-            '--output ./user_output/theory_match.md'
+            f'python /Users/wanzhengyu/myclawapps/OpenISClaw/skills/is-theory-matcher/scripts/matcher.py '
+            '--query 企业数字化转型对组织结构的影响' + ' '
+            '--top_k 3' + ' '
+            '--output ./user_output/theory_match.md' + ' '
         ),
     },
 }

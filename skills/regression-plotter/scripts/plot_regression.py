@@ -15,17 +15,56 @@ def load_pickle(path):
     with open(path, 'rb') as f:
         return pickle.load(f)
 
+def _to_dict(s):
+    """把 Series / dict / None 统一成 {变量名: float}。"""
+    if s is None:
+        return {}
+    try:
+        items = s.items()
+    except AttributeError:
+        return {}
+    out = {}
+    for k, v in items:
+        try:
+            out[str(k)] = float(v)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
 def extract_results(pkl_path):
+    """把任意形态的回归结果归一化为三个 dict。
+
+    支持三类来源：
+      1. linearmodels / statsmodels 的结果对象
+         （linearmodels 的 .summary 是【属性】不是方法，调用会报
+          "'Summary' object is not callable"）
+      2. 新版技能保存的纯 dict：
+         {"params": {...}, "std_errors": {...}, "pvalues": {...}}
+      3. 外面包了一层 {"results": {...}} 的载荷
+    """
     obj = load_pickle(pkl_path)
-    # linearmodels / statsmodels 兼容
-    if hasattr(obj, 'summary'):
-        smry = obj.summary()
-        tables = smry.tables
-    elif isinstance(obj, dict):
-        return obj
-    else:
-        return {'coefficients': [], 'standard_errors': [], 'pvalues': []}
-    return {'tables': tables, 'obj': obj}
+
+    # ── dict 形态 ──
+    if isinstance(obj, dict):
+        inner = obj
+        if isinstance(obj.get('results'), dict):
+            inner = obj['results']
+        coeffs = _to_dict(inner.get('coefficients')) or _to_dict(inner.get('params'))
+        ses = _to_dict(inner.get('std_errors'))
+        pvals = _to_dict(inner.get('pvalues'))
+        return {'coefficients': coeffs, 'standard_errors': ses, 'pvalues': pvals}
+
+    # ── 结果对象形态 ──
+    coeffs = _to_dict(getattr(obj, 'params', None))
+    if coeffs:
+        ses = _to_dict(getattr(obj, 'std_errors', None))
+        if not ses:
+            ses = _to_dict(getattr(obj, 'bse', None))
+        pvals = _to_dict(getattr(obj, 'pvalues', None))
+        return {'coefficients': coeffs, 'standard_errors': ses, 'pvalues': pvals}
+
+    return {'coefficients': {}, 'standard_errors': {}, 'pvalues': {}}
 
 def make_forest(pickles_models, rename_map, title, output, width=6, height=4):
     fig, ax = plt.subplots(figsize=(width, height))
@@ -35,14 +74,21 @@ def make_forest(pickles_models, rename_map, title, output, width=6, height=4):
 
     for i, (pkl_path, model_name) in enumerate(pickles_models):
         res = extract_results(pkl_path)
-        if isinstance(res, dict) and 'coefficients' in res:
-            for j, (c, se, p) in enumerate(zip(res['coefficients'], res['standard_errors'], res['pvalues'])):
-                y_labels.append(f'{model_name} Var{j+1}')
-                coefs.append(c)
-                ses.append(se)
-                colors.append(color_map[i % len(color_map)])
-        else:
-            break  # simplified
+        coeff_map = res.get('coefficients') or {}
+        se_map = res.get('standard_errors') or {}
+        if not coeff_map:
+            print(f'⚠️ [警告] {pkl_path} 未解析出系数，已跳过')
+            continue
+        for var, c in coeff_map.items():
+            if var.lower() == 'intercept':
+                continue
+            y_labels.append(f'{model_name} {var}')
+            coefs.append(c)
+            ses.append(se_map.get(var, 0.0) or 0.0)
+            colors.append(color_map[i % len(color_map)])
+
+    if not coefs:
+        raise SystemExit('❌ [错误] 未能从任何结果文件中提取到系数，无法绘图。')
 
     ax.errorbar(coefs, range(len(coefs)), xerr=[1.96*s for s in ses],
                  fmt='o', capsize=4, color='steelblue', markersize=6)

@@ -41,15 +41,33 @@ def clean(df, entity, time, missing_strategy, winsorize, report_lines):
             df[col] = df[col].fillna(df[col].mean())
 
     # 2. 异常值处理（Winsorize）
+    # --winsorize 的默认值是 'yes,0.01,0.99'（首段是开关），
+    # 而旧代码直接 float(parts[0]) → float('yes') 必然抛 ValueError，
+    # 导致任何未显式传 --winsorize 的调用都会崩。
     if winsorize:
-        parts = winsorize.split(',')
-        lo = float(parts[0]) if len(parts) > 0 else 0.01
-        hi = float(parts[1]) if len(parts) > 1 else 0.99
-        for col in df.columns:
-            if pd.api.types.is_numeric_dtype(df[col]) and col not in [entity, time]:
-                lo_val = df[col].quantile(lo)
-                hi_val = df[col].quantile(hi)
-                df[col] = df[col].clip(lo_val, hi_val)
+        raw_parts = [p.strip() for p in str(winsorize).split(',') if p.strip() != '']
+        # 开关段：no/false/off/0 表示关闭整步
+        disabled = bool(raw_parts) and raw_parts[0].lower() in ('no', 'false', 'off', '0')
+        if not disabled:
+            # 剩下的应该是分位点，容错跳过非数字项
+            nums = []
+            for p in raw_parts:
+                try:
+                    nums.append(float(p))
+                except ValueError:
+                    continue
+            lo = nums[0] if len(nums) >= 1 else 0.01
+            hi = nums[1] if len(nums) >= 2 else 0.99
+            for col in df.columns:
+                # 注意：pandas 里 is_numeric_dtype 对 bool 返回 True，
+                # 而 numpy 2.x 的 quantile() 不支持布尔列（会抛
+                # "numpy boolean subtract" TypeError），必须显式排除。
+                if (pd.api.types.is_numeric_dtype(df[col])
+                        and not pd.api.types.is_bool_dtype(df[col])
+                        and col not in [entity, time]):
+                    lo_val = df[col].quantile(lo)
+                    hi_val = df[col].quantile(hi)
+                    df[col] = df[col].clip(lo_val, hi_val)
 
     # 3. 去重
     before_dup = len(df)

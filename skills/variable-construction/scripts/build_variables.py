@@ -19,9 +19,11 @@ OPS = {
     'winsor':       lambda s: s.clip(s.quantile(0.01), s.quantile(0.99)),
 }
 
-def apply_op(df, entity, col, op, new_name):
+def apply_op(df, entity, col, op, new_name, time=None):
     if op in ('industry_mean', 'industry_adj'):
-        grp = df.groupby([entity, 'year'])[col].transform('mean')
+        # 时间列必须用 --time 指定，不能硬编码 'year' —— 很多数据集根本没有 year 列
+        grp_cols = [entity] if time is None else [entity, time]
+        grp = df.groupby(grp_cols)[col].transform('mean')
         if op == 'industry_mean':
             df[new_name] = grp
         else:
@@ -50,8 +52,16 @@ def main():
 
     added = []
     for spec in args.operations.split('|'):
-        old, op, new = spec.split(':')
-        df = apply_op(df, args.entity, old.strip(), op.strip(), new.strip())
+        spec = spec.strip()
+        if not spec:
+            continue
+        parts = spec.split(':')
+        if len(parts) != 3:
+            raise ValueError(
+                f"operations 片段格式错误: {spec!r}，应为 原变量:操作:新变量名"
+            )
+        old, op, new = parts
+        df = apply_op(df, args.entity, old.strip(), op.strip(), new.strip(), time=args.time)
         added.append(f'  {new} = {op}({old})')
 
     print(f'\n🔧 [变量构建完成]')

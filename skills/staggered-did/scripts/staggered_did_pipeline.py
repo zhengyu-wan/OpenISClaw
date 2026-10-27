@@ -127,7 +127,7 @@ def run_staggered_did(args):
             est_method=args.est_method,
             control_group=args.control_group,
             boot=True,
-            n_bootstrap=500
+            biters=500   # moderndid 的参数名是 biters，不是 n_bootstrap
         )
     except Exception as e:
         print(f"❌ [ATT(g,t) 估计失败] {str(e)}")
@@ -136,7 +136,8 @@ def run_staggered_did(args):
     # Aggregate to event-study
     print(f"   正在聚合为事件研究法（Event Study）...")
     try:
-        event_study = did.aggte(result_gt, type="dynamic", min_g=-5, max_g=5)
+        # moderndid 0.4.1 的动态聚合用 min_e/max_e（不是 min_g/max_g）
+        event_study = did.aggte(result_gt, type="dynamic", min_e=-5, max_e=5)
     except Exception as e:
         print(f"❌ [事件研究聚合失败] {str(e)}")
         event_study = None
@@ -155,10 +156,18 @@ def run_staggered_did(args):
             print(f"   - 总体 ATT: {overall_att:.4f} (SE: {overall_se:.4f})")
         print(f"   - 预处理期平行趋势: ", end="")
         # Check pre-treatment periods
-        if hasattr(event_study, 'aggte'):
-            dinfo = event_study.aggte
-            # Check average pre-treatment effect
-            print("✅ [待确认] 需参考事件研究图进行视觉检验")
+        if hasattr(event_study, 'att_by_event'):
+            # 预处理期平行趋势：看事件时间 < 0 的 ATT 是否显著异于 0
+            # 注意：event_times 是 numpy 数组，不能用 `or []`（真值判断会歧义报错）
+            _et = getattr(event_study, 'event_times', None)
+            e_times = list(_et) if _et is not None else []
+            pre_atts = [a for e, a in zip(e_times, list(event_study.att_by_event)) if e < 0]
+            if pre_atts:
+                max_pre = max(abs(a) for a in pre_atts)
+                print(f"✅ [待确认] 预处理期最大 |ATT| = {max_pre:.4f}，"
+                      f"需参考事件研究图进行视觉检验")
+            else:
+                print("⚠️ [注意] 未取到预处理期 ATT")
         print()
 
     # Print group-time ATTs
@@ -178,14 +187,17 @@ def run_staggered_did(args):
             # Get the dynamic ATTs with standard errors
             # moderndid stores results in att_gt_result object
             # event_study has 'overall_att', 'overall_se', 'dynamic_atts'
-            if hasattr(event_study, 'dynamic_atts'):
-                att_data = event_study.dynamic_atts
-                se_data = event_study.dynamic_se
+            # moderndid 0.4.1: att_by_event / se_by_event / event_times
+            if hasattr(event_study, 'att_by_event'):
+                att_data = list(event_study.att_by_event)
+                se_data = list(event_study.se_by_event)
+                _et = getattr(event_study, 'event_times', None)
+                e_times = list(_et) if _et is not None else list(range(len(att_data)))
 
                 # Create DataFrame for plotting
                 import plotnine as p9
                 plot_df = pd.DataFrame({
-                    'relative_period': range(len(att_data)),
+                    'relative_period': e_times,
                     'att': att_data,
                     'se': se_data
                 })
@@ -194,7 +206,7 @@ def run_staggered_did(args):
 
                 p = (
                     ggplot(plot_df, aes(x='relative_period', y='att'))
-                    + geom_vline(xintercept=0, linetype='dashed', color='red', alpha=0.7)
+                    + geom_vline(xintercept=-1, linetype='dashed', color='red', alpha=0.7)
                     + geom_point(size=3)
                     + geom_errorbar(aes(ymin='ci_lower', ymax='ci_upper'), width=0.3)
                     + theme_minimal()
@@ -208,7 +220,9 @@ def run_staggered_did(args):
                         text=element_text(family="SimHei"),
                         figure_size=(8, 5)
                     )
-                    + coord_cartesian(ylim=(-0.1, 0.2))
+                    + coord_cartesian(ylim=(
+                        float(plot_df['ci_lower'].min()) - 0.05,
+                        float(plot_df['ci_upper'].max()) + 0.05))
                 )
 
                 Path(args.plot_path).parent.mkdir(parents=True, exist_ok=True)
@@ -239,8 +253,16 @@ def run_staggered_did(args):
         }, f)
     print(f"\n✅ [结果已保存] {args.output_pickle}")
 
+    # 核心估计失败时必须以非 0 退出。
+    # 之前事件研究聚合失败只打印警告、照常保存并返回 0，
+    # Web UI 会显示"执行成功"而结果里 overall_att 是 None —— 假成功比报错更危险。
+    if overall_att is None:
+        print("\n❌ [致命错误] 事件研究聚合未产生总体 ATT，"
+              "估计未完成（结果文件已保存但不可用）。")
+        sys.exit(1)
+
     return {
-        "overall_att": float(overall_att) if overall_att is not None else None,
+        "overall_att": float(overall_att),
         "overall_se": float(overall_se) if overall_se is not None else None,
         "n_obs": len(df_clean)
     }

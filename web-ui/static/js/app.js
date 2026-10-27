@@ -112,11 +112,28 @@ function saveSettings() {
 // ─── Dashboard ──────────────────────────────────────────────────────────────────
 
 async function loadDashboard() {
-  await Promise.all([loadDatasets(), loadResults(), loadSkills()]);
+  // 用 allSettled：任一加载器失败（如技能接口 500）不应阻断其余渲染与健康检查，
+  // 否则顶部状态会永远卡在“检查中...”。
+  await Promise.allSettled([loadDatasets(), loadResults(), loadSkills()]);
   renderDashboardDatasets();
   renderDashboardResults();
   renderDashboardSkills();
   loadHealthStatus();
+}
+
+// 顶部“数据”状态胶囊：以前从未被任何代码更新，永远显示“数据未加载”。
+function updateDataStatus() {
+  const dot = document.getElementById('data-dot');
+  const text = document.getElementById('data-status-text');
+  if (!dot || !text) return;
+  const n = (STATE.datasets || []).length;
+  if (n > 0) {
+    dot.className = 'status-dot ok';
+    text.textContent = `数据 ${n} 个`;
+  } else {
+    dot.className = 'status-dot warn';
+    text.textContent = '无数据集';
+  }
 }
 
 async function loadHealthStatus() {
@@ -124,15 +141,18 @@ async function loadHealthStatus() {
     const health = await api('/health');
     const apiDot = document.getElementById('api-dot');
     const apiText = document.getElementById('api-status-text');
-    if (health.status === 'ok') {
+    // 后端返回的是 'ok (OpenClaw)' 而非精确的 'ok'，
+    // 用 === 'ok' 判断会把正常状态画成黄色警告。
+    const apiOk = String(health.status || '').startsWith('ok');
+    if (apiOk) {
       apiDot.className = 'status-dot ok';
       apiText.textContent = 'API 正常';
     } else {
       apiDot.className = 'status-dot warn';
-      apiText.textContent = health.status;
+      apiText.textContent = health.status || '未知';
     }
     document.getElementById('health-api').textContent = health.status;
-    document.getElementById('health-api').className = 'health-value ' + (health.status === 'ok' ? 'ok' : 'warn');
+    document.getElementById('health-api').className = 'health-value ' + (apiOk ? 'ok' : 'warn');
     document.getElementById('health-model').textContent = health.model || '—';
     document.getElementById('health-skills').textContent = health.skills_base ? health.skills_base.split('/').slice(-2).join('/') : '—';
     const deps = health.missing_deps;
@@ -201,6 +221,7 @@ async function loadDatasets() {
     STATE.datasets = [];
   }
   updateStatusBar();
+  updateDataStatus();
   populateDatasetSelects();
 }
 
@@ -407,18 +428,37 @@ function addChatMessage(role, content) {
       <div class="chat-message-time">${timeTag()}</div>
     </div>`;
   messagesEl.appendChild(div);
+  highlightCode(div);
   messagesEl.scrollTop = messagesEl.scrollHeight;
   return div;
 }
 
 function formatMarkdown(text) {
   if (!text) return '';
-  return text
-    .replace(/```python\n([\s\S]*?)```/g, '<pre class="code-block"><code>$1</code></pre>')
-    .replace(/```\n?([\s\S]*?)```/g, '<pre class="code-block"><code>$1</code></pre>')
+  const html = text
+    .replace(/```python\n([\s\S]*?)```/g, '<pre class="code-block"><code class="language-python">$1</code></pre>')
+    .replace(/```\n?([\s\S]*?)```/g, '<pre class="code-block"><code class="language-python">$1</code></pre>')
     .replace(/`([^`]+)`/g, '<code>$1</code>')
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
     .replace(/\n/g, '<br>');
+  return html;
+}
+
+// 代码高亮：页面加载了 highlight.js 但一直没被调用，这里接上。
+// 必须在 innerHTML 写入 DOM 之后调用，否则找不到待高亮的元素。
+function highlightCode(root) {
+  if (typeof hljs === 'undefined' || !hljs) return;
+  try {
+    const scope = root || document.body;
+    const blocks = scope.querySelectorAll('pre.code-block code');
+    blocks.forEach((b) => {
+      if (b.dataset.highlighted) return;
+      hljs.highlightElement(b);
+      b.dataset.highlighted = '1';
+    });
+  } catch (e) {
+    console.error('代码高亮失败:', e);
+  }
 }
 
 // ─── Skills Pages Common ─────────────────────────────────────────────────────────
@@ -941,14 +981,23 @@ function showResultTab(tab) {
 
 // ─── Skills Page ────────────────────────────────────────────────────────────────
 
-async function loadSkillsPage() {
+async function loadSkills() {
+  // 技能列表加载（仪表盘与技能库页共用）。
+  // 注意：以前仪表盘调用了一个并不存在的 loadSkills()，抛 ReferenceError
+  // 且是未捕获的 Promise rejection，把整个 loadDashboard 链路打断。
   if (!STATE.skills.length) {
     try {
       STATE.skills = await api('/skills');
     } catch (e) {
+      console.error('加载技能列表失败:', e);
       STATE.skills = [];
     }
   }
+  return STATE.skills;
+}
+
+async function loadSkillsPage() {
+  await loadSkills();
   renderSkillsGrid();
 }
 
@@ -965,7 +1014,7 @@ function renderSkillsGrid() {
       <div class="skill-card-name">${s.name}</div>
       <div class="skill-card-desc">${s.description}</div>
       <div class="skill-card-keywords">
-        ${(s.required_args || []).slice(0, 3).map(a => `<span class="keyword">${a}</span>`).join('')}
+        ${(Array.isArray(s.required_args) ? s.required_args : Object.keys(s.required_args || {})).slice(0, 3).map(a => `<span class="keyword">${a}</span>`).join('')}
       </div>
     </div>`).join('');
 }
@@ -1115,7 +1164,10 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
-  navTo('dashboard');
+  // 深链：?page=skills / ?page=psm …… 直接打开指定页面。
+  // 既方便分享定位，也让各页面可被自动化测试直接命中。
+  const _deep = new URLSearchParams(location.search).get('page');
+  navTo(_deep || 'dashboard');
   setInterval(updateStatusBar, 5000);
   updateStatusBar();
 });
