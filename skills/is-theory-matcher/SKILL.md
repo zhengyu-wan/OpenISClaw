@@ -347,10 +347,10 @@ python skills/is-theory-matcher/scripts/matcher.py \
   --query "你的研究现象描述" \
   --top_k 5
 
-# 输出完整匹配报告
+# 输出完整匹配报告（JSON，含每个候选的得分明细）
 python skills/is-theory-matcher/scripts/matcher.py \
   --query "你的研究现象描述" \
-  --verbose
+  --format json
 ```
 
 ## research_design_generator.py 命令行用法

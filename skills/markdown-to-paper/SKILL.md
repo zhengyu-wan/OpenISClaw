@@ -165,9 +165,7 @@ python skills/markdown-to-paper/scripts/converter.py \
 | `--output_format` | 是 | 输出格式：`docx` 或 `pdf` |
 | `--output` | 是 | 输出文件路径（含扩展名） |
 | `--reference` | 否（Word用） | 用户提供的 `.docx` 参考模板路径 |
-| `--template` | 否（PDF用） | 用户提供的 LaTeX 模板（`.tex` 或 `.cls`） |
-| `--format_config` | 否 | 格式配置文件（`.yaml`），覆盖默认设置 |
-| `--latex_preamble` | 否 | 自定义 LaTeX 导言区（字符串） |
+| `--template` | 否（PDF用） | 用户提供的 LaTeX 模板（`.tex` 或 `.cls`）；省略则用内置 IEEE Transactions 模板 |
 
 ## converter.py 功能说明
 

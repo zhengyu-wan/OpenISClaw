@@ -6,10 +6,13 @@
 如果 example 里的参数名/必填项与脚本实际的 argparse 定义对不上，
 用户在 UI 里点"运行"就会直接报错 —— 面板实际是坏的。
 
-审计两类问题：
+审计三类问题：
   1. example 里用了脚本不存在的参数（--output vs --output_csv）
   2. example 漏了脚本的必填参数（--entity / --time 等）
   3. example 里的数据文件路径在 user_data 里不存在
+另外还审计 **SKILL.md 文档** 里写的参数名 —— 文档是用户手敲命令的依据，
+文档写了脚本不支持的参数，用户照着敲就会报错（已真实发生过两处：
+is-theory-matcher 的 --verbose、markdown-to-paper 的 --format_config/--latex_preamble）。
 """
 import importlib.util
 import re
@@ -49,6 +52,25 @@ def script_args(script_path: Path):
     for m in re.finditer(r"add_argument\(\s*['\"](--[a-zA-Z0-9_\-]+)['\"][^)]*?required\s*=\s*True", src, re.S):
         required.add(m.group(1))
     return opts, required
+
+
+def all_script_args(skill_dir: Path):
+    """技能目录下【所有】脚本的 argparse 选项并集。
+
+    重要：有些技能是【多脚本】的（paper-writer 有 latex_compiler / latex_writer /
+    literature_fetcher / outline_generator / paper_writer 五个），
+    而注册表只指向其中一个主脚本。SKILL.md 记录整个工具集是合理的，
+    所以查文档漂移时必须用并集，只查主脚本会误报。
+    """
+    opts = set()
+    scripts_dir = skill_dir / "scripts"
+    if not scripts_dir.exists():
+        return opts
+    for sc in sorted(scripts_dir.glob("*.py")):
+        o, _ = script_args(sc)
+        if o:
+            opts |= o
+    return opts
 
 
 def main():
@@ -111,8 +133,46 @@ def main():
         else:
             print(f"✅ {key}")
 
+    # ── 文档一致性：SKILL.md 里写了脚本不支持的参数 ──
+    print()
     print("=" * 78)
-    print(f"共 {len(skills)} 个技能，{problems} 个有问题")
+    print(f"{'技能':<32} {'SKILL.md 文档'}")
+    print("=" * 78)
+    doc_problems = 0
+    for key, meta in sorted(skills.items()):
+        script = Path(meta.get("script", ""))
+        if not script.is_absolute():
+            script = SKILLS_BASE / script.lstrip("/")
+        if not script.exists():
+            continue
+        opts, _ = script_args(script)
+        if opts is None:
+            continue
+        # 技能根目录 = scripts/ 的上一级
+        skill_dir = script.parent.parent
+        doc = skill_dir / "SKILL.md"
+        if not doc.exists():
+            print(f"⚠️  {key}: 无 SKILL.md")
+            continue
+        # 用技能目录下【所有】脚本的参数并集比对（多脚本技能会误报）
+        doc_opts = all_script_args(skill_dir)
+        try:
+            text = doc.read_text(encoding="utf-8")
+        except Exception:
+            continue
+        used = set(re.findall(r"--[a-z][a-z0-9_-]+", text)) - {"--help"}
+        bad = sorted(used - doc_opts)
+        if bad:
+            doc_problems += 1
+            print(f"❌ {key}")
+            print(f"      · SKILL.md 写了脚本不支持的参数: {bad}")
+        else:
+            print(f"✅ {key}")
+    problems += doc_problems
+
+    print("=" * 78)
+    print(f"共 {len(skills)} 个技能，{problems} 个有问题"
+          f"（含 {doc_problems} 个文档参数漂移）")
     return 1 if problems else 0
 
 
