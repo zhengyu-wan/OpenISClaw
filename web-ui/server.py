@@ -423,7 +423,32 @@ def check_openclaw() -> dict:
         pass
     return {"available": False, "running": False, "port": None, "url": None}
 
-OPENCLAW_STATUS = check_openclaw()
+_OC_CACHE = {"data": None, "ts": 0.0}
+OC_CACHE_SECONDS = 30
+
+
+def get_openclaw_status(max_age=OC_CACHE_SECONDS):
+    """取 OpenClaw 状态，**带短缓存的实时求值**。
+
+    之前只在模块导入时算一次（OPENCLAW_STATUS = check_openclaw()），
+    是个冻结的快照 —— 网关在启动后挂掉，/api/health 依然报 "ok (OpenClaw)"，
+    而实际 LLM 调用已经全废（回退直连模式，但本机没有 OPENAI_API_KEY）。
+    心跳检查只看 status 字段，所以这种假绿会一直骗到人。
+
+    缓存 30 秒：check_openclaw() 要跑 `openclaw gateway status --json` 子进程
+    （最长 10s），不能每次请求都跑一遍。
+    """
+    import time as _time
+    now = _time.time()
+    if _OC_CACHE["data"] is not None and now - _OC_CACHE["ts"] < max_age:
+        return _OC_CACHE["data"]
+    data = check_openclaw()
+    _OC_CACHE["data"] = data
+    _OC_CACHE["ts"] = now
+    return data
+
+
+OPENCLAW_STATUS = get_openclaw_status()   # 保留旧名，兼容外部引用
 
 def chat_via_openclaw(task: str, session_id: str, data_path: Optional[str] = None,
                       agent_id: Optional[str] = None, timeout: int = 120) -> dict:
@@ -570,13 +595,16 @@ def chat_with_llm(task: str, session_id: Optional[str] = None,
     聊天入口。优先使用 OpenClaw Gateway（若可用），
     否则回退到直连 LLM API。
     """
-    if prefer_openclaw and OPENCLAW_STATUS["available"]:
-        sid = session_id or f"webui-{os.getpid()}"
-        result = chat_via_openclaw(task, session_id=sid, data_path=data_path)
-        if not result.get("error"):
-            return result
-        import sys
-        print(f"⚠️ OpenClaw 调用失败，回退到直连模式: {result.get('error')}", file=sys.stderr)
+    if prefer_openclaw:
+        _oc = get_openclaw_status()
+        # 必须同时看 running：CLI 在但网关没跑时，OpenClaw 路径必然失败
+        if _oc["available"] and _oc["running"]:
+            sid = session_id or f"webui-{os.getpid()}"
+            result = chat_via_openclaw(task, session_id=sid, data_path=data_path)
+            if not result.get("error"):
+                return result
+            import sys
+            print(f"⚠️ OpenClaw 调用失败，回退到直连模式: {result.get('error')}", file=sys.stderr)
 
     return chat_with_llm_direct(task, data_path)
 
@@ -730,7 +758,7 @@ async def api_chat(req: ChatRequest):
         "provider": result.get("provider"),
         "session_id": result.get("session_id"),
         "runner": result.get("runner"),
-        "openclaw_available": OPENCLAW_STATUS["available"],
+        "openclaw_available": get_openclaw_status()["available"],
     })
 
 
@@ -766,10 +794,20 @@ async def api_list_skills():
 @app.get("/api/health")
 async def api_health():
     missing = check_dependencies()
-    oc = OPENCLAW_STATUS
-    if oc["available"]:
+    oc = get_openclaw_status()
+    if oc["available"] and oc["running"]:
         status = "ok (OpenClaw)" if not missing else f"degraded ({len(missing)} deps missing)"
         health_model = "via OpenClaw Gateway"
+    elif oc["available"]:
+        # CLI 在但网关没跑 → OpenClaw 路径会失败。
+        # 还能不能直连取决于有没有 API key，没有就等于 LLM 全废。
+        try:
+            _, model = get_llm_client()
+            status = "degraded (OpenClaw 网关未运行，已回退直连)"
+            health_model = model
+        except Exception as e:
+            status = f"error: OpenClaw 网关未运行且直连不可用: {e}"
+            health_model = None
     else:
         try:
             _, model = get_llm_client()
@@ -864,9 +902,11 @@ def main():
     parser.add_argument("--host", default="0.0.0.0")
     args = parser.parse_args()
 
-    oc = OPENCLAW_STATUS
-    if oc["available"]:
+    oc = get_openclaw_status()
+    if oc["available"] and oc["running"]:
         llm_mode = f"OpenClaw Gateway (127.0.0.1:{oc['port']}) ✅"
+    elif oc["available"]:
+        llm_mode = f"OpenClaw CLI 已找到但网关未运行 ⚠️（将回退直连）"
     else:
         llm_mode = "Direct API (OPENAI_API_KEY required) ⚠️"
 
