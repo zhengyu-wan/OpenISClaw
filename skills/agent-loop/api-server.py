@@ -168,9 +168,20 @@ def execute_script(script_path: str, args: list[str]) -> dict:
             "success": False,
         }
     cmd = ["python", script_path] + args
+    # 注入路径环境变量（与 web-ui/server.py 的 execute_script 保持一致）：
+    # 脚本的 cwd 是它自己的 scripts/ 目录，相对路径都相对该目录解析。
+    script_dir = os.path.dirname(os.path.abspath(script_path)) or ""
+    skill_root = os.path.dirname(script_dir)
+    child_env = os.environ.copy()
+    child_env.update({
+        "SKILL_ROOT": skill_root,
+        "SKILL_SCRIPTS_DIR": script_dir,
+        "PROJECT_ROOT": os.path.dirname(skill_root),
+    })
     result = subprocess.run(
         cmd, capture_output=True, text=True, timeout=300,
         cwd=os.path.dirname(script_path) or None,
+        env=child_env,
     )
     return {
         "stdout": result.stdout,

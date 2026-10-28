@@ -355,10 +355,13 @@ def main():
     # 模板路径的解析：
     #   技能脚本的 cwd 是 skills/<skill>/scripts/，而示例目录在技能根
     #   skills/<skill>/examples/。用户（和注册表示例）会传 ./examples/x.docx，
-    #   直接 os.path.exists 会找不到 —— 这里做多级回退。
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-    skill_root = os.path.dirname(script_dir)
-    project_root = os.path.dirname(skill_root)
+    #   直接 os.path.exists 会找不到。
+    # 优先用 execute_script 注入的 SKILL_ROOT / PROJECT_ROOT（统一来源），
+    # 拿不到时回退到根据 __file__ 推导（脚本被单独调用时的兼底）。
+    script_dir = os.environ.get("SKILL_SCRIPTS_DIR") or \
+        os.path.dirname(os.path.abspath(__file__))
+    skill_root = os.environ.get("SKILL_ROOT") or os.path.dirname(script_dir)
+    project_root = os.environ.get("PROJECT_ROOT") or os.path.dirname(skill_root)
 
     def _resolve_path(p, extra_dirs=()):
         if os.path.isabs(p) or os.path.exists(p):

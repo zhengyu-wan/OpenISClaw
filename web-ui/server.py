@@ -339,12 +339,28 @@ def execute_script(skill: str, args: list[str]) -> dict:
     cmd = [sys.executable, script_path] + resolved_args
 
     try:
+        # 统一注入路径环境变量：
+        # 技能脚本的 cwd 是它自己的 scripts/ 目录，相对路径都相对该目录解析。
+        # 靠脚本自己多级回退去猜技能根目录很脆弱（word-template-filler 就因此
+        # 需要三层 fallback 才能找到 examples/ 里的模板）。这里统一注入，
+        # 脚本优先用环境变量，同时保留自己的回退作为兼底。
+        script_dir = os.path.dirname(script_path) or ""
+        skill_root = os.path.dirname(script_dir)          # <skills_base>/<skill>
+        project_root = os.path.dirname(skills_base)       # 项目根
+        child_env = os.environ.copy()
+        child_env.update({
+            "SKILL_ROOT": skill_root,
+            "SKILL_SCRIPTS_DIR": script_dir,
+            "SKILLS_BASE": skills_base,
+            "PROJECT_ROOT": project_root,
+        })
         result = subprocess.run(
             cmd,
             capture_output=True,
             text=True,
             timeout=300,
             cwd=os.path.dirname(script_path) or None,
+            env=child_env,
         )
         return {
             "success": result.returncode == 0,
