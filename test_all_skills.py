@@ -212,7 +212,12 @@ def run(skill, args, timeout=300):
     req = urllib.request.Request(API, data=body,
                                  headers={"Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        # 显式绕过代理。macOS 的“系统代理”设置会被 urllib 读取（curl 不读），
+        # 于是同一台机器上 curl 通、urllib 不通，很容易误判成“服务坏了”。
+        # 实测踩过：系统代理指向 127.0.0.1:7993 但代理程序没在跑
+        # → 连 localhost 的请求也被代理 → 全部 502 Bad Gateway。
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(req, timeout=timeout) as r:
             return json.loads(r.read().decode())
     except Exception as e:
         return {"success": False, "stderr": f"请求失败: {e}", "stdout": ""}

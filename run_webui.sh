@@ -27,4 +27,15 @@ export PATH="/Users/wanzhengyu/.npm-global/bin:/opt/homebrew/bin:/usr/local/bin:
 
 # 用 venv 的解释器：matplotlib 装在 .venv 里（系统 python 受 PEP 668 保护装不了），
 # 技能脚本通过 sys.executable 继承同一个解释器，保证依赖一致。
+#
+# 本地地址绕过代理。
+# macOS 的“系统代理”设置会被 Python 的 urllib/openai/httpx 读取
+#（curl 不读 —— 于是同一台机器上 curl 通、Python 不通，
+#  很容易误判成“服务坏了”）。如果系统代理开着但代理程序没在跑
+#（Clash 之类被关了但设置还留着），连 localhost 的请求也会被送到
+# 那个不存在的代理 → 502 Bad Gateway → 所有技能全挂。
+# no_proxy 会覆盖系统代理设置，对 127.0.0.1/localhost 直接直连。
+export no_proxy="localhost,127.0.0.1,::1"
+export NO_PROXY="localhost,127.0.0.1,::1"
+
 exec /Users/wanzhengyu/myclawapps/OpenISClaw/.venv/bin/python web-ui/server.py --port 8000
